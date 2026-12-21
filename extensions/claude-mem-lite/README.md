@@ -98,3 +98,7 @@ Set `strategy: "reliable"` with `localBge: true` for the local embedding configu
 ## 0.16 selective experiment
 
 Set `strategy: "selective"` and `localBge: true` to evaluate this candidate. It distinguishes reports of settled choices from requests to apply them. Capture skips embedding routing. Reads with a unique rare-term match or matching phrase intersection skip embedding as well. Ambiguous reads can still use the local model and embeddings. A unique phrase can miss related versions expressed differently. Review stored decisions before relying on them. Existing authorization, opt-out and default strategy settings still apply.
+
+## 0.17 intent experiment
+
+Set `strategy: "intent"` with `localBge: true`. A second classification can change a read to a write when the turn specifies a concrete standing choice. Questions and SKIP labels cannot be promoted through that check. The second inference can increase latency. The filter distinguishes common technical token terminology from possible credentials and retains the host redactor. It cannot guarantee detection of every secret. Phrase lookup handles compound names with a common component. When informative terms exist, contextual ranking embeds at most six candidate notes plus the query, while lexical ranking retains the full ledger. This can miss paraphrases or earlier versions. Unanchored queries can cost more. Existing installation defaults remain unchanged.

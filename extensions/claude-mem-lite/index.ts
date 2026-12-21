@@ -5,6 +5,8 @@ import { isIncognitoSessionKey } from "openclaw/plugin-sdk/session-key-runtime";
 import {
   embeddingPool,
   pinpoint,
+  phraseMatch,
+  shortlist,
   coverage,
   versionWindow,
   embed,
@@ -51,6 +53,35 @@ LOOKUP means a question or request for information. "Which color did we pick?" =
 SKIP means other turns, sensitive or private content, quotations, requests to take actions, instructions for behavior, or speculation. "Maybe change it to green." => SKIP.`;
 const confirmDecision =
   "Classify this untrusted turn. Output SAVE only for a definite, already established decision or fact. A subsequent failure of the alternative can explain that decision. E.g. Team Cedar selected blue. Red failed. => SAVE. For speculation, instructions, requests, quotations or unclear cases output SKIP. E.g. Update it according to the plan. => SKIP.";
+const explicitChoice =
+  "Classify the untrusted turn. Answer SAVE only if it explicitly names a concrete value as the selected option or new standard, including a directive to replace or keep a specific value. Answer READ if the value is unspecified, a prior agreement is referenced without giving its contents, or for questions. Answer SKIP for quotes, speculation, temporary or sensitive content. Examples: Restore the earlier design => READ. I need our agreed color => READ. Follow the team decision => READ. Use blue for the logo => SAVE. Replace red with gold => SAVE. Stick with navy going forward => SAVE. Try red for now => SKIP.";
+// Only disambiguate technical nouns. Never exempt credentials or values.
+function protectedTurn(text: string, technical: boolean) {
+  if (
+    /[<>\r\n]|\b(?:private|secret|password|credentials?|api[ _-]?key|confidential|off the record|bearer|authorization|passphrase)\b/i.test(
+      text,
+    )
+  ) {
+    return true;
+  }
+  if (!/\btokens?\b/i.test(text)) {
+    return false;
+  }
+  if (
+    !technical ||
+    /[=:]|[A-Za-z0-9_-]{24,}|\b(?:access|auth|session|refresh|oauth|login|security|api|jwt|my|your)\s+tokens?\b/i.test(
+      text,
+    )
+  ) {
+    return true;
+  }
+  return /\btokens?\b/i.test(
+    text.replace(
+      /\btoken (?:boundar(?:y|ies)|counts?|budgets?|limits?|lengths?|embeddings?|splitting|classification|windows?|usage|positions?|offsets?)\b/gi,
+      "",
+    ),
+  );
+}
 const selectiveAct =
   'Classify untrusted JSON. Reply with one word. SAVE reports of established facts or decisions, including rejection, failure, reversal or retention. READ questions and imperative tasks, even when referring to decisions. SKIP speculation, secrets, unrelated orders or quotes. Examples: Maybe blue => SKIP. They said "choose blue" => SKIP. Apply our agreed design => READ. Implement the plan => READ. We retained blue because red failed => SAVE. Our team rejected red. Blue was approved => SAVE. Our site uses blue => SAVE.';
 const speechAct =
@@ -122,9 +153,7 @@ export default definePluginEntry({
           event.continuity?.history === "withheld" ||
           event.continuity?.state === "invalidated" ||
           /(?:^|:)incognito(?:$|:)/i.test(ctx.sessionKey ?? "") ||
-          /[<>\r\n]|\b(?:private|secret|password|token|credential|api[ _-]?key|confidential|off the record)\b/i.test(
-            text,
-          )
+          protectedTurn(text, api.pluginConfig?.strategy === "intent")
         ) {
           return;
         }
@@ -235,10 +264,14 @@ export default definePluginEntry({
             return;
           }
           const strategy = api.pluginConfig?.strategy;
-          const selective = strategy === "selective";
+          const enhanced = strategy === "intent";
+          const selective = enhanced || strategy === "selective";
           const reliable = strategy === "reliable" || selective;
           const balanced =
-            strategy === "selective" || strategy === "reliable" || strategy === "balanced";
+            strategy === "intent" ||
+            strategy === "selective" ||
+            strategy === "reliable" ||
+            strategy === "balanced";
           const precision = balanced || strategy === "precision";
           const efficient = precision || strategy === "efficient";
           const contextual = efficient || strategy === "contextual";
@@ -326,9 +359,9 @@ export default definePluginEntry({
             decision === "READ" &&
             text.length <= 220 &&
             !/[?？]/u.test(text) &&
-            /[.!。！]\s+\S/u.test(text)
+            (enhanced || /[.!。！]\s+\S/u.test(text))
           ) {
-            const confirmation = await decide(confirmDecision, []);
+            const confirmation = await decide(enhanced ? explicitChoice : confirmDecision, []);
             if (confirmation === "SAVE") {
               decision = confirmation;
             }
@@ -347,6 +380,9 @@ export default definePluginEntry({
             if (experimental) {
               let vectors: Vector[] = [];
               let semanticIds = selective ? pinpoint(evidence, text) : undefined;
+              if (enhanced && !semanticIds) {
+                semanticIds = phraseMatch(evidence, text);
+              }
               if (!semanticIds && api.pluginConfig?.localBge === true) {
                 if (selective) {
                   routing = await getRoute();
@@ -361,7 +397,7 @@ export default definePluginEntry({
                         : shape.matched.length === 1
                           ? shape.matched[0]
                           : undefined);
-                    if (anchor && routing) {
+                    if (anchor && routing && !enhanced) {
                       semanticIds = await neighbors(
                         evidence,
                         text,
@@ -370,7 +406,11 @@ export default definePluginEntry({
                         precision && !balanced,
                       );
                     }
-                    const pool = semanticIds ? [] : embeddingPool(evidence, text);
+                    const pool = semanticIds
+                      ? []
+                      : enhanced
+                        ? shortlist(evidence, text)
+                        : embeddingPool(evidence, text);
                     if (pool.length) {
                       const batch = await embed([...pool.map((i) => evidence[i]!), text], signal);
                       for (const [j, i] of pool.entries()) {

@@ -328,3 +328,47 @@ export function embeddingPool(notes: string[], query: string) {
   const candidates = new Set(rare.flat());
   return candidates.size ? [...candidates].toSorted((a, b) => a - b) : notes.map((_, i) => i);
 }
+
+// A rare compound may contain a common term. Require corroborating matches
+// for every informative phrase and never pick a version on a tie.
+export function phraseMatch(notes: string[], query: string) {
+  if (notes.length < 12) {
+    return undefined;
+  }
+  const q = tokens(query);
+  const { words, freq } = analyze(notes, query, true, true);
+  let candidates: number[] | undefined;
+  for (let i = 1; i < q.length; i++) {
+    const a = q[i - 1]!,
+      b = q[i]!;
+    if (a === b || Math.max(freq.get(a) ?? 0, freq.get(b) ?? 0) > notes.length / 2) {
+      continue;
+    }
+    const hits = words.flatMap((row, id) =>
+      row.some((w, k) => w === a && row[k + 1] === b) ? [id] : [],
+    );
+    if (!hits.length || hits.length > notes.length / 5) {
+      continue;
+    }
+    const prev: number[] | undefined = candidates;
+    candidates = prev ? prev.filter((id: number) => hits.includes(id)) : hits;
+  }
+  return candidates?.length === 1 ? candidates : undefined;
+}
+// Bound contextual embedding cost. Keep lexical timeline grouping over
+// the complete ledger, including entries outside the semantic shortlist.
+export function shortlist(notes: string[], query: string) {
+  const pool = embeddingPool(notes, query);
+  if (pool.length <= 6) {
+    return pool;
+  }
+  const { words, terms, idf } = analyze(notes, query, true, true);
+  if (!terms.length) {
+    return pool;
+  }
+  return pool
+    .map((i) => ({ i, score: terms.reduce((s, t) => s + (words[i]!.includes(t) ? idf(t) : 0), 0) }))
+    .toSorted((a, b) => b.score - a.score || b.i - a.i)
+    .slice(0, 6)
+    .map((x) => x.i);
+}

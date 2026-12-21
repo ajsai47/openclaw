@@ -1,5 +1,14 @@
 import { expect, it, vi } from "vitest";
-import { pinpoint, embeddingPool, rank, embed, coverage, versionWindow } from "./retrieval.js";
+import {
+  phraseMatch,
+  shortlist,
+  pinpoint,
+  embeddingPool,
+  rank,
+  embed,
+  coverage,
+  versionWindow,
+} from "./retrieval.js";
 const facts = [
   "Our Atlas database is PostgreSQL.",
   "Our Birch logo is green.",
@@ -154,4 +163,15 @@ it("shortcuts only unique evidence and defers repeated or competing records", ()
   expect(
     pinpoint([...facts, "Extra information", "More data", "Additional item"], "Birch?"),
   ).toBeUndefined();
+});
+
+it("uses a compound containing a frequent noun without resolving competing versions", () => {
+  const rows = Array.from({ length: 20 }, (_, i) =>
+    i < 8 ? "Orchard build " + i : "Library " + i,
+  );
+  rows[0] = "Copper build is blue";
+  expect(phraseMatch(rows, "Copper build?")).toEqual([0]);
+  rows[1] = "Copper build is green";
+  expect(phraseMatch(rows, "Copper build?")).toBeUndefined();
+  expect(shortlist(rows, "build library")).toHaveLength(6);
 });

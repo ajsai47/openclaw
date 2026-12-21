@@ -501,3 +501,31 @@ it("never promotes selective SKIP or malformed labels to a write", async () => {
   expect(complete).toHaveBeenCalledTimes(2);
   expect(compareAndApply).not.toHaveBeenCalled();
 });
+
+it("confirms named directives and leaves unspecified work read-only", async () => {
+  const { ask, complete, pluginConfig, compareAndApply } = setup();
+  Object.assign(pluginConfig, { strategy: "intent" });
+  complete.mockResolvedValueOnce({ text: "READ" }).mockResolvedValueOnce({ text: "SAVE" });
+  await ask("Keep the Orchard logo blue from now on.");
+  complete.mockResolvedValueOnce({ text: "READ" }).mockResolvedValueOnce({ text: "READ" });
+  await ask("Apply our usual Orchard logo.");
+  expect(compareAndApply).toHaveBeenCalledTimes(1);
+});
+it("distinguishes technical terminology from credential-bearing turns before inference", async () => {
+  const { ask, complete, pluginConfig, compareAndApply } = setup();
+  Object.assign(pluginConfig, { strategy: "intent" });
+  for (const msg of [
+    "Access token length is eight",
+    "Token budget: 100",
+    "Token count and token abc",
+    "Bearer dummy",
+    "My token length is 20",
+    "Private token usage",
+  ]) {
+    await ask(msg);
+  }
+  expect(complete).not.toHaveBeenCalled();
+  complete.mockResolvedValueOnce({ text: "SAVE" });
+  await ask("Our parser uses Unicode token offsets.");
+  expect(compareAndApply).toHaveBeenCalledTimes(1);
+});
