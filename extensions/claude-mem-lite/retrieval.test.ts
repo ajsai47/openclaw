@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { embeddingPool, rank, embed, coverage, versionWindow } from "./retrieval.js";
+import { pinpoint, embeddingPool, rank, embed, coverage, versionWindow } from "./retrieval.js";
 const facts = [
   "Our Atlas database is PostgreSQL.",
   "Our Birch logo is green.",
@@ -137,4 +137,21 @@ it("prefers a compound subject over an incidental qualifier without merging two 
   ];
   expect(coverage(notes, "Our Aster tools?", [], true, true, true).ids).toEqual([0]);
   expect(coverage(notes, "Aster tools and Pine tools?", [], true, true, true).ids).toEqual([0, 1]);
+});
+it("shortcuts only unique evidence and defers repeated or competing records", () => {
+  expect(
+    pinpoint([...facts, "Extra information", "More data", "Additional item"], "Which Birch logo?"),
+  ).toEqual([1]);
+  expect(
+    pinpoint([...facts, "Extra information", "More data", "Additional item"], query),
+  ).toBeUndefined();
+  expect(
+    pinpoint(
+      [...facts, "Extra information", "More data", "Additional item"],
+      "Birch logo and Atlas database?",
+    ),
+  ).toBeUndefined();
+  expect(
+    pinpoint([...facts, "Extra information", "More data", "Additional item"], "Birch?"),
+  ).toBeUndefined();
 });

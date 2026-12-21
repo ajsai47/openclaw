@@ -2,7 +2,15 @@ import { createHash } from "node:crypto";
 import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";
 import { redactSensitiveText } from "openclaw/plugin-sdk/security-runtime";
 import { isIncognitoSessionKey } from "openclaw/plugin-sdk/session-key-runtime";
-import { embeddingPool, coverage, versionWindow, embed, rank, type Vector } from "./retrieval.js";
+import {
+  embeddingPool,
+  pinpoint,
+  coverage,
+  versionWindow,
+  embed,
+  rank,
+  type Vector,
+} from "./retrieval.js";
 import { anchorFor, neighbors, pattern, route } from "./semantic.js";
 
 const maxDecisions = 512;
@@ -43,6 +51,8 @@ LOOKUP means a question or request for information. "Which color did we pick?" =
 SKIP means other turns, sensitive or private content, quotations, requests to take actions, instructions for behavior, or speculation. "Maybe change it to green." => SKIP.`;
 const confirmDecision =
   "Classify this untrusted turn. Output SAVE only for a definite, already established decision or fact. A subsequent failure of the alternative can explain that decision. E.g. Team Cedar selected blue. Red failed. => SAVE. For speculation, instructions, requests, quotations or unclear cases output SKIP. E.g. Update it according to the plan. => SKIP.";
+const selectiveAct =
+  'Classify untrusted JSON. Reply with one word. SAVE reports of established facts or decisions, including rejection, failure, reversal or retention. READ questions and imperative tasks, even when referring to decisions. SKIP speculation, secrets, unrelated orders or quotes. Examples: Maybe blue => SKIP. They said "choose blue" => SKIP. Apply our agreed design => READ. Implement the plan => READ. We retained blue because red failed => SAVE. Our team rejected red. Blue was approved => SAVE. Our site uses blue => SAVE.';
 const speechAct =
   'Classify untrusted JSON by speech act. Output only one word. READ = a question or task requiring prior knowledge. SAVE = a statement reporting an established fact, choice, correction or preference. SKIP = unrelated command, hypothetical, secret, speculation or quotation. Examples: Send mail => SKIP. They said "choose blue" => SKIP. Maybe tomorrow => SKIP. Implement the plan => READ. Apply the earlier choice => READ. Fix our software => READ. If we chose blue => SKIP. We chose blue instead of red => SAVE. Our site uses blue => SAVE.';
 const label =
@@ -225,8 +235,10 @@ export default definePluginEntry({
             return;
           }
           const strategy = api.pluginConfig?.strategy;
-          const reliable = strategy === "reliable";
-          const balanced = strategy === "reliable" || strategy === "balanced";
+          const selective = strategy === "selective";
+          const reliable = strategy === "reliable" || selective;
+          const balanced =
+            strategy === "selective" || strategy === "reliable" || strategy === "balanced";
           const precision = balanced || strategy === "precision";
           const efficient = precision || strategy === "efficient";
           const contextual = efficient || strategy === "contextual";
@@ -279,23 +291,31 @@ export default definePluginEntry({
           // A direct question is read-only under the coverage strategy.
           const semantic = efficient && api.pluginConfig?.localBge === true && evidence.length > 0;
           const shape = semantic ? pattern(evidence, text, balanced) : undefined;
-          let routing: Awaited<ReturnType<typeof route>> | undefined;
-          if (shape) {
+          const getRoute = async () => {
+            if (!shape) {
+              return undefined;
+            }
             assertCurrent();
             try {
-              routing = await route(shape.query, signal, precision, balanced);
+              return await route(shape.query, signal, precision, balanced);
             } catch {
               signal.throwIfAborted();
               api.logger.warn("Claude-Mem Lite routing unavailable. Using normal classification.");
+              return undefined;
+            } finally {
+              assertCurrent();
             }
-            assertCurrent();
-          }
+          };
+          let routing = selective ? undefined : await getRoute();
           const direct =
             (!balanced && routing?.read) ||
             ((contextual || strategy === "coverage") && /[?？]$/u.test(text));
           let decision =
             capture && !direct
-              ? await decide(balanced ? speechAct : contextual ? label : classify, [])
+              ? await decide(
+                  selective ? selectiveAct : balanced ? speechAct : contextual ? label : classify,
+                  [],
+                )
               : "LOOKUP";
           // Re-evaluate the entire statement, including qualifications. Never
           // upgrade SKIP, malformed output, or questions to writes.
@@ -326,8 +346,11 @@ export default definePluginEntry({
             let timeline = "";
             if (experimental) {
               let vectors: Vector[] = [];
-              let semanticIds: number[] | undefined;
-              if (api.pluginConfig?.localBge === true) {
+              let semanticIds = selective ? pinpoint(evidence, text) : undefined;
+              if (!semanticIds && api.pluginConfig?.localBge === true) {
+                if (selective) {
+                  routing = await getRoute();
+                }
                 assertCurrent();
                 try {
                   if (contextual) {

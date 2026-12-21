@@ -126,14 +126,7 @@ export function rank(notes: string[], query: string, vectors: Vector[], strategy
 // Give distinct query terms a chance to retrieve independent attributes.
 // Contextual mode also uses order-independent term co-occurrence. The host model decides which
 // temporal operation (if any) to apply, never the lexical index.
-export function coverage(
-  notes: string[],
-  query: string,
-  vectors: Vector[],
-  contextual = false,
-  balanced = false,
-  reliable = false,
-) {
+function analyze(notes: string[], query: string, contextual: boolean, balanced: boolean) {
   const words = notes.map(tokens),
     queryTerms = [...new Set(tokens(query))];
   const freq = new Map<string, number>();
@@ -148,12 +141,22 @@ export function coverage(
   const eligible = queryTerms.filter((w) => freq.has(w) && idf(w) > 0.55);
   const specific = eligible.filter((w) => freq.get(w)! <= notes.length / (balanced ? 5 : 10));
   const terms = contextual && notes.length >= 40 && specific.length >= 2 ? specific : eligible;
+  return { words, terms, specific, idf, freq };
+}
+function uniqueMatch(
+  notes: string[],
+  query: string,
+  words: string[][],
+  specific: string[],
+  balanced: boolean,
+  reliable: boolean,
+) {
   // Independent rare terms can pin a single record even when incidental
   // overlap in other records has a high semantic score.
   if (balanced && specific.length >= 2) {
     const exact = words.flatMap((row, i) => (specific.every((w) => row.includes(w)) ? [i] : []));
     if (exact.length === 1) {
-      return { ids: exact, temporal: false };
+      return exact;
     }
   }
   // Resolve co-occurring phrases before weaker single-word matches
@@ -177,8 +180,28 @@ export function coverage(
       }
     }
     if (candidates?.length === 1) {
-      return { ids: candidates, temporal: false };
+      return candidates;
     }
+  }
+  return undefined;
+}
+// Use the same strict match as coverage, before any embedding call.
+export function pinpoint(notes: string[], query: string) {
+  const { words, specific } = analyze(notes, query, true, true);
+  return uniqueMatch(notes, query, words, specific, true, true);
+}
+export function coverage(
+  notes: string[],
+  query: string,
+  vectors: Vector[],
+  contextual = false,
+  balanced = false,
+  reliable = false,
+) {
+  const { words, terms, specific, idf, freq } = analyze(notes, query, contextual, balanced);
+  const pinned = uniqueMatch(notes, query, words, specific, balanced, reliable);
+  if (pinned) {
+    return { ids: pinned, temporal: false };
   }
   const mass = terms.reduce((n, w) => n + idf(w), 0) || 1;
   const q = vectors[notes.length];

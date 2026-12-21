@@ -94,3 +94,7 @@ The separate development branch routes every eligible non-question through a spe
 ## 0.15 reliable experiment
 
 Set `strategy: "reliable"` with `localBge: true` for the local embedding configuration. This adds a second model check when a multi-sentence statement was classified as a read. A full SAVE response is required on that second call. Direct questions and SKIP decisions do not take that path. Exact adjacent term pairs can isolate a single record before timeline grouping. Conflicting phrases fall back to normal ranking. The default strategy and permission checks remain unchanged. The additional check costs tokens and can still misclassify user turns.
+
+## 0.16 selective experiment
+
+Set `strategy: "selective"` and `localBge: true` to evaluate this candidate. It distinguishes reports of settled choices from requests to apply them. Capture skips embedding routing. Reads with a unique rare-term match or matching phrase intersection skip embedding as well. Ambiguous reads can still use the local model and embeddings. A unique phrase can miss related versions expressed differently. Review stored decisions before relying on them. Existing authorization, opt-out and default strategy settings still apply.

@@ -492,3 +492,12 @@ it("rechecks ambiguous multi-sentence decisions without promoting uncertain or q
   await ask("Implement the selected option. Check the result.");
   expect(compareAndApply).toHaveBeenCalledTimes(1);
 });
+it("never promotes selective SKIP or malformed labels to a write", async () => {
+  const { ask, pluginConfig, complete, compareAndApply } = setup();
+  Object.assign(pluginConfig, { strategy: "selective" });
+  complete.mockResolvedValueOnce({ text: "SKIP" }).mockResolvedValueOnce({ text: "SAVE more" });
+  await ask("We might choose gold. Still discussing.");
+  await ask("Try this later.");
+  expect(complete).toHaveBeenCalledTimes(2);
+  expect(compareAndApply).not.toHaveBeenCalled();
+});
