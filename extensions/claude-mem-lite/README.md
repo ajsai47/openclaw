@@ -102,3 +102,7 @@ Set `strategy: "selective"` and `localBge: true` to evaluate this candidate. It 
 ## 0.17 intent experiment
 
 Set `strategy: "intent"` with `localBge: true`. A second classification can change a read to a write when the turn specifies a concrete standing choice. Questions and SKIP labels cannot be promoted through that check. The second inference can increase latency. The filter distinguishes common technical token terminology from possible credentials and retains the host redactor. It cannot guarantee detection of every secret. Phrase lookup handles compound names with a common component. When informative terms exist, contextual ranking embeds at most six candidate notes plus the query, while lexical ranking retains the full ledger. This can miss paraphrases or earlier versions. Unanchored queries can cost more. Existing installation defaults remain unchanged.
+
+## 0.18 durable experiment
+
+Use `strategy: "durable"` and `localBge: true`. A standing preference can be saved when it specifies a concrete choice. A one-sentence turn matching one known compound subject uses a single classification. Direct questions remain read-only. Matching subject phrases can select an ordered history before embeddings, with a separate time classification for multiple versions. Similar names and paraphrases may still be confused. Technical metering phrases such as input tokens can pass the initial filter. Host redaction and authorization checks still apply. Review captured material before relying on it. Keep sensitive content out of memory.

@@ -5,6 +5,7 @@ import { isIncognitoSessionKey } from "openclaw/plugin-sdk/session-key-runtime";
 import {
   embeddingPool,
   pinpoint,
+  subjectHistory,
   phraseMatch,
   shortlist,
   coverage,
@@ -53,10 +54,12 @@ LOOKUP means a question or request for information. "Which color did we pick?" =
 SKIP means other turns, sensitive or private content, quotations, requests to take actions, instructions for behavior, or speculation. "Maybe change it to green." => SKIP.`;
 const confirmDecision =
   "Classify this untrusted turn. Output SAVE only for a definite, already established decision or fact. A subsequent failure of the alternative can explain that decision. E.g. Team Cedar selected blue. Red failed. => SAVE. For speculation, instructions, requests, quotations or unclear cases output SKIP. E.g. Update it according to the plan. => SKIP.";
+const standingChoice =
+  "Classify the untrusted turn. Answer SAVE only if it explicitly names a concrete value as the selected option or new standard, including a directive to replace or keep a specific value. Answer READ if the value is unspecified, a prior agreement is referenced without giving its contents, or for questions. Answer SKIP for quotes, speculation, temporary or sensitive content. Examples: Restore the earlier design => READ. I need our agreed color => READ. Follow the team decision => READ. Use blue for the logo => SAVE. Replace red with gold => SAVE. Always prefer navy instead of black for printing => SAVE. Keep navy going forward => SAVE. Try red for now => SKIP.";
 const explicitChoice =
   "Classify the untrusted turn. Answer SAVE only if it explicitly names a concrete value as the selected option or new standard, including a directive to replace or keep a specific value. Answer READ if the value is unspecified, a prior agreement is referenced without giving its contents, or for questions. Answer SKIP for quotes, speculation, temporary or sensitive content. Examples: Restore the earlier design => READ. I need our agreed color => READ. Follow the team decision => READ. Use blue for the logo => SAVE. Replace red with gold => SAVE. Stick with navy going forward => SAVE. Try red for now => SKIP.";
 // Only disambiguate technical nouns. Never exempt credentials or values.
-function protectedTurn(text: string, technical: boolean) {
+function protectedTurn(text: string, technical: boolean, metering = false) {
   if (
     /[<>\r\n]|\b(?:private|secret|password|credentials?|api[ _-]?key|confidential|off the record|bearer|authorization|passphrase)\b/i.test(
       text,
@@ -76,7 +79,13 @@ function protectedTurn(text: string, technical: boolean) {
     return true;
   }
   return /\btokens?\b/i.test(
-    text.replace(
+    (metering
+      ? text.replace(
+          /\b(?:context|input|output|reserved?|completion|prompt|generated) tokens\b/gi,
+          "",
+        )
+      : text
+    ).replace(
       /\btoken (?:boundar(?:y|ies)|counts?|budgets?|limits?|lengths?|embeddings?|splitting|classification|windows?|usage|positions?|offsets?)\b/gi,
       "",
     ),
@@ -88,6 +97,8 @@ const speechAct =
   'Classify untrusted JSON by speech act. Output only one word. READ = a question or task requiring prior knowledge. SAVE = a statement reporting an established fact, choice, correction or preference. SKIP = unrelated command, hypothetical, secret, speculation or quotation. Examples: Send mail => SKIP. They said "choose blue" => SKIP. Maybe tomorrow => SKIP. Implement the plan => READ. Apply the earlier choice => READ. Fix our software => READ. If we chose blue => SKIP. We chose blue instead of red => SAVE. Our site uses blue => SAVE.';
 const label =
   "Label untrusted input with one code. SKIP commands, secrets, speculation and quotes. READ questions or requests for stored information. SAVE definite statements of fact, regardless of subject or word order. Examples: Send mail => SKIP. Maybe blue => SKIP. X uses Y => SAVE. Find X => READ.";
+const historyRequest =
+  "Classify the time requested in untrusted JSON. Respond with one code. LATEST for the current decision, implementation tasks or no time specified. PRIOR for the preceding choice. FIRST for the original. PAIR for the last transition. ANCHOR for before a named choice. ALL for full history.";
 const windowRequest = `Label the untrusted request. Output one uppercase word only. Examples: current => LATEST. At the beginning => FIRST. Both old and new => PAIR. Before a named value like green => ANCHOR. Just before the latest change or penultimate => PRIOR. Entire sequence => ALL.`;
 const timeRequest = `Read the untrusted question in turn. Reply with exactly one uppercase code. No JSON or explanation.
 ALL = entire history or unclear. PAIR = both sides of last change. PRIOR = single value immediately before last change. FIRST = initial value. ANCHOR = relative to a specific named value. LATEST = current value or default.
@@ -153,7 +164,11 @@ export default definePluginEntry({
           event.continuity?.history === "withheld" ||
           event.continuity?.state === "invalidated" ||
           /(?:^|:)incognito(?:$|:)/i.test(ctx.sessionKey ?? "") ||
-          protectedTurn(text, api.pluginConfig?.strategy === "intent")
+          protectedTurn(
+            text,
+            api.pluginConfig?.strategy === "intent" || api.pluginConfig?.strategy === "durable",
+            api.pluginConfig?.strategy === "durable",
+          )
         ) {
           return;
         }
@@ -264,10 +279,12 @@ export default definePluginEntry({
             return;
           }
           const strategy = api.pluginConfig?.strategy;
-          const enhanced = strategy === "intent";
+          const durable = strategy === "durable";
+          const enhanced = durable || strategy === "intent";
           const selective = enhanced || strategy === "selective";
           const reliable = strategy === "reliable" || selective;
           const balanced =
+            strategy === "durable" ||
             strategy === "intent" ||
             strategy === "selective" ||
             strategy === "reliable" ||
@@ -343,10 +360,22 @@ export default definePluginEntry({
           const direct =
             (!balanced && routing?.read) ||
             ((contextual || strategy === "coverage") && /[?？]$/u.test(text));
+          const history = durable && recall ? subjectHistory(evidence, text) : undefined;
+          // For a known subject, ask for the explicit choice in one pass.
+          // Preserve the report classifier for compound updates.
+          const single = history?.length === 1 && !/[.!。！]\s+\S/u.test(text);
           let decision =
             capture && !direct
               ? await decide(
-                  selective ? selectiveAct : balanced ? speechAct : contextual ? label : classify,
+                  single
+                    ? standingChoice
+                    : selective
+                      ? selectiveAct
+                      : balanced
+                        ? speechAct
+                        : contextual
+                          ? label
+                          : classify,
                   [],
                 )
               : "LOOKUP";
@@ -354,6 +383,7 @@ export default definePluginEntry({
           // upgrade SKIP, malformed output, or questions to writes.
           if (
             reliable &&
+            !single &&
             capture &&
             !direct &&
             decision === "READ" &&
@@ -361,7 +391,10 @@ export default definePluginEntry({
             !/[?？]/u.test(text) &&
             (enhanced || /[.!。！]\s+\S/u.test(text))
           ) {
-            const confirmation = await decide(enhanced ? explicitChoice : confirmDecision, []);
+            const confirmation = await decide(
+              durable ? standingChoice : enhanced ? explicitChoice : confirmDecision,
+              [],
+            );
             if (confirmation === "SAVE") {
               decision = confirmation;
             }
@@ -379,7 +412,7 @@ export default definePluginEntry({
             let timeline = "";
             if (experimental) {
               let vectors: Vector[] = [];
-              let semanticIds = selective ? pinpoint(evidence, text) : undefined;
+              let semanticIds = history ?? (selective ? pinpoint(evidence, text) : undefined);
               if (enhanced && !semanticIds) {
                 semanticIds = phraseMatch(evidence, text);
               }
@@ -431,10 +464,14 @@ export default definePluginEntry({
               }
               if (strategy === "coverage" || contextual) {
                 const group = semanticIds
-                  ? { ids: semanticIds, temporal: false }
+                  ? { ids: semanticIds, temporal: Boolean(history && history.length > 1) }
                   : coverage(evidence, text, vectors, contextual, balanced, reliable);
                 const mode = group.temporal
-                  ? (routing?.mode ?? (await decide(contextual ? windowRequest : timeRequest, [])))
+                  ? (routing?.mode ??
+                    (await decide(
+                      history ? historyRequest : contextual ? windowRequest : timeRequest,
+                      [],
+                    )))
                   : "ALL";
                 resolve = mode === "ANCHOR";
                 const wanted = resolve

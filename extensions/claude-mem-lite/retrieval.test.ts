@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 import {
   phraseMatch,
+  subjectHistory,
   shortlist,
   pinpoint,
   embeddingPool,
@@ -174,4 +175,19 @@ it("uses a compound containing a frequent noun without resolving competing versi
   rows[1] = "Copper build is green";
   expect(phraseMatch(rows, "Copper build?")).toBeUndefined();
   expect(shortlist(rows, "build library")).toHaveLength(6);
+});
+
+it("preserves an ordered compound timeline and refuses conflicting subjects", () => {
+  const rows = [
+    "Copper mesh used oak",
+    "Slate frame used pine",
+    "Copper mesh uses birch",
+    ...Array.from({ length: 14 }, (_, i) => "Extra detail " + i),
+  ];
+  expect(subjectHistory(rows, "Current copper mesh?")).toEqual([0, 2]);
+  expect(subjectHistory(rows, "Current slate frame?")).toEqual([1]);
+  expect(subjectHistory(rows, "current mesh?")).toBeUndefined();
+  expect(
+    subjectHistory([...rows, "Slate frame uses ash"], "Copper mesh and slate frame?"),
+  ).toBeUndefined();
 });

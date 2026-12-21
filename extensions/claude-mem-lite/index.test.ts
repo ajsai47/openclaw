@@ -529,3 +529,47 @@ it("distinguishes technical terminology from credential-bearing turns before inf
   await ask("Our parser uses Unicode token offsets.");
   expect(compareAndApply).toHaveBeenCalledTimes(1);
 });
+
+it("keeps metering language separate from access credentials", async () => {
+  const { ask, pluginConfig, complete, compareAndApply } = setup();
+  Object.assign(pluginConfig, { strategy: "durable" });
+  for (const t of [
+    "Access tokens for new users",
+    "Our input tokens and bearer token",
+    "Prompt tokens: abc",
+    "My secret context tokens",
+  ]) {
+    await ask(t);
+  }
+  expect(complete).not.toHaveBeenCalled();
+  complete.mockResolvedValueOnce({ text: "SAVE" });
+  await ask("We increased output tokens to 512.");
+  expect(compareAndApply).toHaveBeenCalledTimes(1);
+});
+it("requires an exact confirmation for standing instructions", async () => {
+  const { ask, pluginConfig, complete, compareAndApply } = setup();
+  Object.assign(pluginConfig, { strategy: "durable" });
+  complete.mockResolvedValueOnce({ text: "READ" }).mockResolvedValueOnce({ text: "SAVE" });
+  await ask("Always prefer copper over steel for Orchard frames.");
+  complete.mockResolvedValueOnce({ text: "READ" }).mockResolvedValueOnce({ text: "SAVE anyway" });
+  await ask("Apply the approved design.");
+  expect(compareAndApply).toHaveBeenCalledTimes(1);
+});
+it("returns only the current value for a known compound subject while retaining earlier history", async () => {
+  const { ask, pluginConfig, complete } = setup();
+  Object.assign(pluginConfig, { strategy: "durable" });
+  for (let i = 0; i < 8; i++) {
+    complete.mockResolvedValueOnce({ text: "SAVE" });
+    await ask("Other unrelated label " + i + ".");
+  }
+  for (const note of [fact, "Our Atlas database is Redis."]) {
+    complete.mockResolvedValueOnce({ text: "SAVE" });
+    await ask(note);
+  }
+  complete.mockResolvedValueOnce({ text: "LATEST" });
+  const now = await ask("Which Atlas database?", { sessionId: "s2" });
+  expect(now).toContain("Redis");
+  expect(now).not.toContain("PostgreSQL");
+  complete.mockResolvedValueOnce({ text: "FIRST" });
+  expect(await ask("Original Atlas database?", { sessionId: "s3" })).toContain("PostgreSQL");
+});

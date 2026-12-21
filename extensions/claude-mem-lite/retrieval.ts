@@ -372,3 +372,53 @@ export function shortlist(notes: string[], query: string) {
     .slice(0, 6)
     .map((x) => x.i);
 }
+
+// Match compound subjects across a ledger without treating a single
+// shared word as an entire setting. Intersect compatible descriptors.
+// Equally specific but conflicting subjects need the normal ranker.
+export function subjectHistory(notes: string[], query: string) {
+  const q = tokens(query);
+  if (!notes.length || q.length < 2) {
+    return undefined;
+  }
+  const rows = notes.map(tokens);
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    for (const w of new Set(row)) {
+      counts.set(w, (counts.get(w) ?? 0) + 1);
+    }
+  }
+  const pairs: { ids: number[]; weight: number }[] = [];
+  for (let j = 1; j < q.length; j++) {
+    const a = q[j - 1]!,
+      b = q[j]!;
+    if (a === b || !counts.has(a) || !counts.has(b)) {
+      continue;
+    }
+    const ids = rows.flatMap((row, i) =>
+      row.some((w, k) => w === a && row[k + 1] === b) ? [i] : [],
+    );
+    if (!ids.length || ids.length > Math.max(3, notes.length / 5)) {
+      continue;
+    }
+    const weight = (notes.length + 1) ** 2 / ((counts.get(a)! + 1) * (counts.get(b)! + 1));
+    if (weight >= 4) {
+      pairs.push({ ids, weight });
+    }
+  }
+  pairs.sort((a, b) => b.weight - a.weight);
+  const best = pairs[0];
+  if (!best) {
+    return undefined;
+  }
+  let ids = best.ids;
+  for (const pair of pairs.slice(1)) {
+    const both = ids.filter((i) => pair.ids.includes(i));
+    if (both.length) {
+      ids = both;
+    } else if (pair.weight >= best.weight / 2) {
+      return undefined;
+    }
+  }
+  return ids;
+}
