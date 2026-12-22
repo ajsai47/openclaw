@@ -573,3 +573,46 @@ it("returns only the current value for a known compound subject while retaining 
   complete.mockResolvedValueOnce({ text: "FIRST" });
   expect(await ask("Original Atlas database?", { sessionId: "s3" })).toContain("PostgreSQL");
 });
+
+it("keeps current strategy metering filters, version hints, and read-only restores", async () => {
+  const { ask, pluginConfig, complete, compareAndApply } = setup();
+  Object.assign(pluginConfig, { strategy: "current" });
+  for (const t of [
+    "Access tokens for new users",
+    "Our input tokens and bearer token",
+    "Prompt tokens: abc",
+    "My secret context tokens",
+  ]) {
+    await ask(t);
+  }
+  expect(complete).not.toHaveBeenCalled();
+  for (let i = 0; i < 8; i++) {
+    complete.mockResolvedValueOnce({ text: "SAVE" });
+    await ask("Other unrelated record " + i + ".");
+  }
+  for (const note of [
+    "We settled on PostgreSQL for Atlas database.",
+    "The Atlas database decision changed to SQLite.",
+    "We switched Atlas database to Redis.",
+  ]) {
+    complete.mockResolvedValueOnce({ text: "SAVE" });
+    await ask(note);
+  }
+  const writesBefore = compareAndApply.mock.calls.length;
+  complete.mockResolvedValueOnce({ text: "LATEST" });
+  const latest = await ask("Which value for Atlas database?", { sessionId: "s2" });
+  expect(latest).toContain("Redis");
+  expect(latest).not.toContain("PostgreSQL");
+  complete.mockResolvedValueOnce({ text: "FIRST" });
+  const first = await ask("Where did Atlas database start out?", { sessionId: "s3" });
+  expect(first).toContain("PostgreSQL");
+  expect(first).toContain("Earliest record in timeline:");
+  complete.mockResolvedValueOnce({ text: "PRIOR" });
+  const prior = await ask("What was Atlas database right before the last change?", {
+    sessionId: "s4",
+  });
+  expect(prior).toContain(
+    'Immediately previous record: "The Atlas database decision changed to SQLite."',
+  );
+  expect(compareAndApply).toHaveBeenCalledTimes(writesBefore);
+});

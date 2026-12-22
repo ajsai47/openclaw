@@ -93,12 +93,18 @@ function protectedTurn(text: string, technical: boolean, metering = false) {
 }
 const selectiveAct =
   'Classify untrusted JSON. Reply with one word. SAVE reports of established facts or decisions, including rejection, failure, reversal or retention. READ questions and imperative tasks, even when referring to decisions. SKIP speculation, secrets, unrelated orders or quotes. Examples: Maybe blue => SKIP. They said "choose blue" => SKIP. Apply our agreed design => READ. Implement the plan => READ. We retained blue because red failed => SAVE. Our team rejected red. Blue was approved => SAVE. Our site uses blue => SAVE.';
+const reportAct =
+  'Classify untrusted JSON. Reply with one word. SAVE reports of established facts or decisions, including rejection, failure, reversal, replacement or retention. READ questions and imperative tasks, even when referring to decisions or asking to restore what was agreed without naming a value. SKIP speculation, secrets, unrelated errands or quotes. Examples: Maybe blue => SKIP. They said "choose blue" => SKIP. Apply our agreed design => READ. Someone broke the sink. Put back what we agreed => READ. Implement the plan => READ. We dropped red and chose blue => SAVE. We kept blue after red failed => SAVE. Our team rejected red. Blue was approved => SAVE. Our site uses blue since red had a bug => SAVE. Our site uses blue => SAVE.';
+const settledChoice =
+  'Classify untrusted JSON. Reply with one word: SAVE, READ, or SKIP. SAVE = explicitly names a concrete option, value, or fact as the settled choice or lasting rule, whether reported as news or given as a standing instruction (even alongside rejected, older, or suggested alternatives). READ = a question or task referring to an agreed, earlier, or initial choice WITHOUT naming which option/value to use (even if it mentions something broke). SKIP = temporary trials, speculation, hypotheticals, unverified quotes, pending discussions, secrets, or unrelated errands. Examples: We kept green because white failed => SAVE. Our team rejected white. Green was approved => SAVE. Use green for kitchens. Keep white out => SAVE. Set the oven timer to 20 minutes => SAVE. We\'re going back to blue for the porch => SAVE. Always use green over white for kitchens => SAVE. Stick with green even if someone proposes white => SAVE. Drop white for good and paint the porch blue => SAVE. Standardize the hallway on oak => SAVE. Apply our agreed design => READ. Set the oven timer correctly in this recipe => READ. Repair the sink following the team decision => READ. Patch the porch using the approved colour => READ. Update the kitchen to reflect what we settled on => READ. Someone broke the porch. Put back what we agreed => READ. Restore the kitchen to its very first setting => READ. Undo only the most recent hallway change => READ. Which colour is the kitchen? => READ. Maybe green => SKIP. Try green for now => SKIP. Temporarily use oak for this test => SKIP. Imagine we chose oak => SKIP. She said "use green" => SKIP. Do not store this, still pending => SKIP. Email the painter => SKIP.';
+const versionScope =
+  "Classify the requested version of a setting. Output one word: LATEST, PRIOR, FIRST, PAIR, ANCHOR, or ALL. Default to LATEST for current state, fixing regressions, applying decisions, or asking what was decided most recently. Use PRIOR only when asking for the immediately superseded value, rolling back one step, or undoing the latest change. Use FIRST only when asking for the initial, original, or very first value before any changes. Use ANCHOR only when naming a specific value (like before blue). Examples: Fix the sink per our last conversation => LATEST. Put back what we agreed => LATEST. Which value was approved most recently? => LATEST. Update the file to match our decision => LATEST. What was it right before the last change? => PRIOR. Undo only the most recent change => PRIOR. Roll back one step => PRIOR. Where did it start out, before any changes? => FIRST. Restore it to its very first setting => FIRST. What came before green? => ANCHOR. Show old and new => PAIR. List every change => ALL.";
 const speechAct =
   'Classify untrusted JSON by speech act. Output only one word. READ = a question or task requiring prior knowledge. SAVE = a statement reporting an established fact, choice, correction or preference. SKIP = unrelated command, hypothetical, secret, speculation or quotation. Examples: Send mail => SKIP. They said "choose blue" => SKIP. Maybe tomorrow => SKIP. Implement the plan => READ. Apply the earlier choice => READ. Fix our software => READ. If we chose blue => SKIP. We chose blue instead of red => SAVE. Our site uses blue => SAVE.';
 const label =
   "Label untrusted input with one code. SKIP commands, secrets, speculation and quotes. READ questions or requests for stored information. SAVE definite statements of fact, regardless of subject or word order. Examples: Send mail => SKIP. Maybe blue => SKIP. X uses Y => SAVE. Find X => READ.";
 const historyRequest =
-  "Classify the time requested in untrusted JSON. Respond with one code. LATEST for the current decision, implementation tasks or no time specified. PRIOR for the preceding choice. FIRST for the original. PAIR for the last transition. ANCHOR for before a named choice. ALL for full history.";
+  "Select the time scope of an untrusted request. Default to LATEST. Output a single code. Examples: The original choice? FIRST. What came before blue? ANCHOR. What was immediately previous? PRIOR. Show both sides of the change => PAIR. List all changes => ALL. Follow our plan => LATEST. Which version belongs here? LATEST. Apply the approved decision => LATEST.";
 const windowRequest = `Label the untrusted request. Output one uppercase word only. Examples: current => LATEST. At the beginning => FIRST. Both old and new => PAIR. Before a named value like green => ANCHOR. Just before the latest change or penultimate => PRIOR. Entire sequence => ALL.`;
 const timeRequest = `Read the untrusted question in turn. Reply with exactly one uppercase code. No JSON or explanation.
 ALL = entire history or unclear. PAIR = both sides of last change. PRIOR = single value immediately before last change. FIRST = initial value. ANCHOR = relative to a specific named value. LATEST = current value or default.
@@ -166,8 +172,10 @@ export default definePluginEntry({
           /(?:^|:)incognito(?:$|:)/i.test(ctx.sessionKey ?? "") ||
           protectedTurn(
             text,
-            api.pluginConfig?.strategy === "intent" || api.pluginConfig?.strategy === "durable",
-            api.pluginConfig?.strategy === "durable",
+            api.pluginConfig?.strategy === "intent" ||
+              api.pluginConfig?.strategy === "durable" ||
+              api.pluginConfig?.strategy === "current",
+            api.pluginConfig?.strategy === "durable" || api.pluginConfig?.strategy === "current",
           )
         ) {
           return;
@@ -279,11 +287,13 @@ export default definePluginEntry({
             return;
           }
           const strategy = api.pluginConfig?.strategy;
-          const durable = strategy === "durable";
+          const current = strategy === "current";
+          const durable = current || strategy === "durable";
           const enhanced = durable || strategy === "intent";
           const selective = enhanced || strategy === "selective";
           const reliable = strategy === "reliable" || selective;
           const balanced =
+            strategy === "current" ||
             strategy === "durable" ||
             strategy === "intent" ||
             strategy === "selective" ||
@@ -360,22 +370,41 @@ export default definePluginEntry({
           const direct =
             (!balanced && routing?.read) ||
             ((contextual || strategy === "coverage") && /[?？]$/u.test(text));
-          const history = durable && recall ? subjectHistory(evidence, text) : undefined;
+          const history = durable && recall ? subjectHistory(evidence, text, current) : undefined;
           // For a known subject, ask for the explicit choice in one pass.
           // Preserve the report classifier for compound updates.
-          const single = history?.length === 1 && !/[.!。！]\s+\S/u.test(text);
+          // A shared phrase alone can be boilerplate. Require an independent
+          // match and retain the full classifier for new names and literals.
+          const known = history?.length === 1 ? evidence[history[0]!] : undefined;
+          const terms = text.match(/[\p{L}\p{N}]+/gu) ?? [];
+          const priorTerms = new Set(known?.toLowerCase().match(/[\p{L}\p{N}]+/gu));
+          const novel = terms
+            .slice(1)
+            .some((w) => /\p{Lu}/u.test(w) && !priorTerms.has(w.toLowerCase()));
+          const supported = new Set(
+            terms.map((w) => w.toLowerCase()).filter((w) => w.length > 2 && priorTerms.has(w)),
+          ).size;
+          const single =
+            !current &&
+            Boolean(known) &&
+            supported >= 3 &&
+            !novel &&
+            !/\p{N}/u.test(text) &&
+            !/[.!。！]\s+\S/u.test(text);
           let decision =
             capture && !direct
               ? await decide(
                   single
                     ? standingChoice
-                    : selective
-                      ? selectiveAct
-                      : balanced
-                        ? speechAct
-                        : contextual
-                          ? label
-                          : classify,
+                    : current
+                      ? reportAct
+                      : selective
+                        ? selectiveAct
+                        : balanced
+                          ? speechAct
+                          : contextual
+                            ? label
+                            : classify,
                   [],
                 )
               : "LOOKUP";
@@ -392,7 +421,13 @@ export default definePluginEntry({
             (enhanced || /[.!。！]\s+\S/u.test(text))
           ) {
             const confirmation = await decide(
-              durable ? standingChoice : enhanced ? explicitChoice : confirmDecision,
+              current
+                ? settledChoice
+                : durable
+                  ? standingChoice
+                  : enhanced
+                    ? explicitChoice
+                    : confirmDecision,
               [],
             );
             if (confirmation === "SAVE") {
@@ -469,11 +504,17 @@ export default definePluginEntry({
                 const mode = group.temporal
                   ? (routing?.mode ??
                     (await decide(
-                      history ? historyRequest : contextual ? windowRequest : timeRequest,
+                      current
+                        ? versionScope
+                        : history
+                          ? historyRequest
+                          : contextual
+                            ? windowRequest
+                            : timeRequest,
                       [],
                     )))
                   : "ALL";
-                resolve = mode === "ANCHOR";
+                resolve = !current && mode === "ANCHOR";
                 const wanted = resolve
                   ? group.ids.slice(-24)
                   : versionWindow(
@@ -488,6 +529,8 @@ export default definePluginEntry({
                     ". Latest record: " +
                     JSON.stringify(evidence.at(-1)) +
                     ".";
+                } else if (current && mode === "FIRST" && group.temporal && wanted.length >= 1) {
+                  timeline = "\nEarliest record in timeline: " + JSON.stringify(evidence[0]) + ".";
                 }
               } else {
                 const ranked = rank(evidence, text, vectors, strategy);

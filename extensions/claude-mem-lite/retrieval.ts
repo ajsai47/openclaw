@@ -376,9 +376,110 @@ export function shortlist(notes: string[], query: string) {
 // Match compound subjects across a ledger without treating a single
 // shared word as an entire setting. Intersect compatible descriptors.
 // Equally specific but conflicting subjects need the normal ranker.
-export function subjectHistory(notes: string[], query: string) {
+// Strict mode bounds bigrams to single clauses and excludes high-frequency
+// connective terms so prepositions and cross-sentence overlaps cannot drop versions.
+const clauses = (s: string): string[][] =>
+  s
+    .split(/[.!?;:\n\r()[\]"]+/u)
+    .map(tokens)
+    .filter((a) => a.length > 0);
+const stopWords = new Set([
+  "a",
+  "an",
+  "the",
+  "for",
+  "of",
+  "to",
+  "in",
+  "on",
+  "at",
+  "by",
+  "with",
+  "from",
+  "into",
+  "about",
+  "after",
+  "before",
+  "is",
+  "are",
+  "was",
+  "were",
+  "be",
+  "been",
+  "that",
+  "this",
+  "these",
+  "those",
+  "it",
+  "its",
+  "our",
+  "we",
+  "you",
+  "they",
+  "and",
+  "or",
+  "as",
+]);
+
+export function subjectHistory(notes: string[], query: string, strict = false) {
+  if (!notes.length) {
+    return undefined;
+  }
+  if (strict) {
+    const qClauses = clauses(query);
+    if (!qClauses.some((c) => c.length >= 2)) {
+      return undefined;
+    }
+    const rows = notes.map(clauses);
+    const counts = new Map<string, number>();
+    for (const row of rows) {
+      for (const w of new Set(row.flat())) {
+        counts.set(w, (counts.get(w) ?? 0) + 1);
+      }
+    }
+    const cap = Math.max(3, notes.length / 5);
+    const wordCap = Math.max(3, notes.length / 2);
+    const pairs: { ids: number[]; weight: number }[] = [];
+    for (const q of qClauses) {
+      for (let j = 1; j < q.length; j++) {
+        const a = q[j - 1]!,
+          b = q[j]!;
+        if (a === b || stopWords.has(a) || stopWords.has(b) || !counts.has(a) || !counts.has(b)) {
+          continue;
+        }
+        if (counts.get(a)! > wordCap || counts.get(b)! > wordCap) {
+          continue;
+        }
+        const ids = rows.flatMap((row, i) =>
+          row.some((c) => c.some((w, k) => w === a && c[k + 1] === b)) ? [i] : [],
+        );
+        if (!ids.length || ids.length > cap) {
+          continue;
+        }
+        const weight = (notes.length + 1) ** 2 / ((counts.get(a)! + 1) * (counts.get(b)! + 1));
+        if (weight >= 4) {
+          pairs.push({ ids, weight });
+        }
+      }
+    }
+    pairs.sort((a, b) => b.weight - a.weight);
+    const best = pairs[0];
+    if (!best) {
+      return undefined;
+    }
+    let ids = best.ids;
+    for (const pair of pairs.slice(1)) {
+      const both = ids.filter((i) => pair.ids.includes(i));
+      if (both.length) {
+        ids = both;
+      } else if (pair.weight >= best.weight / 2) {
+        return undefined;
+      }
+    }
+    return ids;
+  }
   const q = tokens(query);
-  if (!notes.length || q.length < 2) {
+  if (q.length < 2) {
     return undefined;
   }
   const rows = notes.map(tokens);

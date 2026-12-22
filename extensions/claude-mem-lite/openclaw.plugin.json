@@ -35,7 +35,7 @@
           "hybrid",
           "compact",
           "timeline",
-          "adaptive", "coverage", "contextual","efficient","precision","balanced","reliable","selective","intent","durable"
+          "adaptive", "coverage", "contextual","efficient","precision","balanced","reliable","selective","intent","durable","current"
         ],
         "default": "classic",
         "description": "Experimental evidence strategy."

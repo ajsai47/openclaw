@@ -191,3 +191,18 @@ it("preserves an ordered compound timeline and refuses conflicting subjects", ()
     subjectHistory([...rows, "Slate frame uses ash"], "Copper mesh and slate frame?"),
   ).toBeUndefined();
 });
+
+it("strict subjectHistory ignores high-frequency prepositions and cross-sentence overlaps", () => {
+  const rows = [
+    "We settled on red for Harbor relay paint.",
+    "The Harbor relay paint decision changed to green.",
+    "Harbor relay paint returns to blue.",
+    "Cinder works went live with silk for accent tones. That ended our trial.",
+    "Harbor relay went live with matte for accent tones.",
+    ...Array.from({ length: 15 }, (_, i) => "Standard record for unit " + i + " uses the value."),
+  ];
+  expect(subjectHistory(rows, "Which value for Harbor relay paint?", true)).toEqual([0, 1, 2]);
+  expect(
+    subjectHistory(rows, "Bring back the accent tones that shipped on Harbor relay.", true),
+  ).toEqual([4]);
+});
